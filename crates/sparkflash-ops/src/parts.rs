@@ -2034,6 +2034,9 @@ pub const CATALOGUE: &[PartKernel] = &[
                 "bulk_moe_gate_up_capped_typed_mxf8_narrow",
                 &[Precision::MxFp8],
             ),
+            tc_tile("bulk_moe_gate_up_capped_typed_nvf4_narrow", &[Precision::NvFp4]),
+            tc_tile("bulk_moe_down_nvf4_narrow", &[Precision::NvFp4]),
+            tc_tile("bulk_moe_gate_up_capped_typed_mxf8_narrow", &[Precision::MxFp8]),
             tc_tile("bulk_moe_down_mxf8_narrow", &[Precision::MxFp8]),
             // The down passes over the row split's gathered runs, with no join before them.
             tc_tile("bulk_moe_down_runs", &[Precision::NvFp4]),
@@ -2149,6 +2152,7 @@ pub const CATALOGUE: &[PartKernel] = &[
         &[
             sym("epilogue_expert_mix", &[Precision::F32]),
             sym("epilogue_expert_mix_wire", &[Precision::Bf16]),
+            sym("epilogue_expert_mix_wire_narrow", &[Precision::Bf16]),
         ],
         false,
     ),
@@ -2234,6 +2238,9 @@ pub const CATALOGUE: &[PartKernel] = &[
                 "bulk_moe_gate_up_capped_typed_mxf8_narrow",
                 &[Precision::MxFp8],
             ),
+            tc_tile("bulk_moe_gate_up_capped_typed_nvf4_narrow", &[Precision::NvFp4]),
+            tc_tile("bulk_moe_down_nvf4_narrow", &[Precision::NvFp4]),
+            tc_tile("bulk_moe_gate_up_capped_typed_mxf8_narrow", &[Precision::MxFp8]),
             tc_tile("bulk_moe_down_mxf8_narrow", &[Precision::MxFp8]),
             // The down passes over the row split's gathered runs, with no join before them.
             tc_tile("bulk_moe_down_runs", &[Precision::NvFp4]),
