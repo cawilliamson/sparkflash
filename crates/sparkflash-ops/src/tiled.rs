@@ -463,6 +463,99 @@ impl TiledProjection {
             kernel,
             ((tiles as u32, splits as u32, groups), (BLOCK, 1, 1)),
             &args,
+        )?;
+        Ok(false)
+    }
+
+    /// The tensor-core row GEMV for `rows` rows of `matrix`, when it takes them, under a profile
+    /// that keeps `decode.tensor_cores` on: a plain BF16 matrix (no packed copy) of whole 16-byte
+    /// steps, or an E4M3 matrix of whole 128-column blocks whose parts start on a band of blocks,
+    /// when the release does not quantise its input (the quantising row GEMV is the FMA one).
+    /// The n8 tiles cover the launch's tokens, up to a group's 32.
+    fn mma_kernel(&self, matrix: &TiledMatrix, rows: usize) -> Option<Bound> {
+        if matrix.packed.is_some() || !matrix.weight.0.is_multiple_of(16) {
+            return None;
+        }
+        let [n1, n2, n4] = if matrix.scales.is_some() {
+            let banded = |start: &usize| start.is_multiple_of(FP8_BLOCK) || *start == matrix.rows;
+            if self.quantise
+                || !matrix.columns.is_multiple_of(FP8_BLOCK)
+                || !matrix.parts.iter().all(banded)
+            {
+                return None;
+            }
+            self.mma_fp8?
+        } else {
+            if !matrix.columns.is_multiple_of(8) {
+                return None;
+            }
+            self.mma?
+        };
+        Some(match rows {
+            0..=8 => n1,
+            9..=16 => n2,
+            _ => n4,
+        })
+    }
+
+    /// This projection for a reader's own E4M3 copy of a BF16 matrix ([Self::quantise_weight]):
+    /// the input is read as it is, whatever the release does before its own FP8 linears, so the
+    /// copy's rows take the tensor cores ([Self::mma_kernel]). The copy is the reader's
+    /// approximation (a drafter's head), never a matrix the release states as FP8.
+    #[must_use]
+    pub const fn unquantised(mut self) -> Self {
+        self.quantise = false;
+        self
+    }
+
+    /// Whether a row projection of an E4M3 matrix takes the tensor cores here
+    /// ([Self::mma_kernel]): what makes an FP8 copy of a BF16 matrix worth its reader's while.
+    #[must_use]
+    pub const fn fp8_rows_on_tensor_cores(&self) -> bool {
+        self.mma_fp8.is_some() && !self.quantise
+    }
+
+    /// The bytes of the codes and of the scales [Self::quantise_weight] writes for a
+    /// `rows x columns` matrix.
+    #[must_use]
+    pub const fn weight_bytes(rows: usize, columns: usize) -> (usize, usize) {
+        (
+            rows * columns,
+            rows.div_ceil(FP8_BLOCK) * (columns / FP8_BLOCK) * 4,
+        )
+    }
+
+    /// The BF16 `rows x columns` matrix at `weight` as a block-scaled E4M3 one: a code a value at
+    /// `codes` and one f32 scale a 128 x 128 block at `scales` ([Self::weight_bytes]), a block's
+    /// scale its largest magnitude over 448 and a code the value over it, rounded to nearest.
+    /// The launch is queued; the caller waits for it before it frees `weight`.
+    ///
+    /// # Errors
+    /// A matrix that is not whole 128-column blocks, or the driver's refusal.
+    pub fn quantise_weight<L: Launcher + ?Sized>(
+        &self,
+        cx: &L,
+        weight: Deviceptr,
+        (codes, scales): (Deviceptr, Deviceptr),
+        rows: usize,
+        columns: usize,
+    ) -> Result<(), BackendError> {
+        if !columns.is_multiple_of(FP8_BLOCK) || rows == 0 {
+            return Err(refusal(format!(
+                "a weight is quantised in whole 128-column blocks, not {rows} x {columns}"
+            )));
+        }
+        cx.launch(
+            self.blocks,
+            (
+                (
+                    (columns / FP8_BLOCK) as u32,
+                    rows.div_ceil(FP8_BLOCK) as u32,
+                    1,
+                ),
+                (BLOCK, 1, 1),
+            ),
+            &[weight.0, codes.0, scales.0, rows as u64, columns as u64],
         )
     }
 
