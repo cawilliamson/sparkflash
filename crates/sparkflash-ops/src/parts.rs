@@ -1310,6 +1310,33 @@ pub const CATALOGUE: &[PartKernel] = &[
                 &[Precision::Bf16, Precision::F32],
             ),
             row_dec("token_gemv_tiled_e4m3_block", &[Precision::Fp8E4M3]),
+            // The block-scaled E4M3 GEMV on the tensor cores, its codes staged as BF16: the
+            // row GEMV of a matrix quantised at load (sparkflash_ops::tiled).
+            tc_token(
+                "token_gemv_tiled_e4m3_block_mma_n1",
+                &[Precision::Fp8E4M3, Precision::F32],
+            ),
+            tc_token(
+                "token_gemv_tiled_e4m3_block_mma_n2",
+                &[Precision::Fp8E4M3, Precision::F32],
+            ),
+            tc_token(
+                "token_gemv_tiled_e4m3_block_mma_n4",
+                &[Precision::Fp8E4M3, Precision::F32],
+            ),
+            // The BF16 tensor-core row GEMV over the packed form's tiled planes: the same bits.
+            tc_token(
+                "token_gemv_tiled_packed_mma_n1",
+                &[Precision::Bf16, Precision::F32],
+            ),
+            tc_token(
+                "token_gemv_tiled_packed_mma_n2",
+                &[Precision::Bf16, Precision::F32],
+            ),
+            tc_token(
+                "token_gemv_tiled_packed_mma_n4",
+                &[Precision::Bf16, Precision::F32],
+            ),
         ],
         false,
     ),
@@ -1506,6 +1533,33 @@ pub const CATALOGUE: &[PartKernel] = &[
                 &[Precision::Bf16, Precision::F32],
             ),
             row_dec("token_gemv_tiled_e4m3_block", &[Precision::Fp8E4M3]),
+            // The block-scaled E4M3 GEMV on the tensor cores, its codes staged as BF16: the
+            // row GEMV of a matrix quantised at load (sparkflash_ops::tiled).
+            tc_token(
+                "token_gemv_tiled_e4m3_block_mma_n1",
+                &[Precision::Fp8E4M3, Precision::F32],
+            ),
+            tc_token(
+                "token_gemv_tiled_e4m3_block_mma_n2",
+                &[Precision::Fp8E4M3, Precision::F32],
+            ),
+            tc_token(
+                "token_gemv_tiled_e4m3_block_mma_n4",
+                &[Precision::Fp8E4M3, Precision::F32],
+            ),
+            // The BF16 tensor-core row GEMV over the packed form's tiled planes: the same bits.
+            tc_token(
+                "token_gemv_tiled_packed_mma_n1",
+                &[Precision::Bf16, Precision::F32],
+            ),
+            tc_token(
+                "token_gemv_tiled_packed_mma_n2",
+                &[Precision::Bf16, Precision::F32],
+            ),
+            tc_token(
+                "token_gemv_tiled_packed_mma_n4",
+                &[Precision::Bf16, Precision::F32],
+            ),
             // SLM's L2 prefetch hint over the next kernels' weights: no arithmetic, and it
             // reads the same spans the projections do.
             dec("token_prefetch_l2", &[Precision::F32]),
