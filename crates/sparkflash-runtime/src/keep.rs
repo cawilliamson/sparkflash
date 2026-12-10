@@ -261,7 +261,7 @@ impl Keep {
         slot: &mut RuntimeSlot<W>,
         at: usize,
     ) {
-        if !self.uses.fork || at % STATE_PAGE_TOKENS != 0 || runtime.waypoint(slot) != Some(at) {
+        if !self.uses.fork || !at.is_multiple_of(STATE_PAGE_TOKENS) || runtime.waypoint(slot) != Some(at) {
             return;
         }
         let began = std::time::Instant::now();
