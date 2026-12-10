@@ -286,8 +286,8 @@ const BUDGET: &[(&str, Counts)] = &[
             config_reads: 0,
             model_constants: 0,
             shape_literals: 0,
-            tensor_names: 16,
-            kernel_symbols: 1,
+            tensor_names: 17,
+            kernel_symbols: 2,
         },
     ),
     (
@@ -310,7 +310,7 @@ const BUDGET: &[(&str, Counts)] = &[
             config_reads: 9,
             model_constants: 0,
             shape_literals: 0,
-            tensor_names: 30,
+            tensor_names: 31,
             kernel_symbols: 0,
         },
     ),
@@ -395,6 +395,8 @@ const BUDGET: &[(&str, Counts)] = &[
 const FOUR_RANK_BUDGET: &[(&str, usize)] = &[
     // The drafter's sum has nothing to exchange at one rank (a world check, not a width).
     ("src/tp4_forward/stated_dflare.rs", 1),
+    // The stated stack's per-rank width, taken from the model rather than the plan's split.
+    ("src/tp4_forward/stated.rs", 1),
     ("src/tp4_operands.rs", 1),
 ];
 

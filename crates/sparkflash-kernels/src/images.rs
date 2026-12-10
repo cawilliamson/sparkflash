@@ -463,6 +463,9 @@ impl Image {
             Self::Decode => &[
                 "decode_fp8b128_rows",
                 "token_expert_gemv_e4m3_block",
+                "token_gemv_tiled_bf16_mma_n1",
+                "token_gemv_tiled_bf16_mma_n2",
+                "token_gemv_tiled_bf16_mma_n4",
                 "token_gemv_tiled_bf16_parts",
                 "token_gemv_tiled_e4m3_block",
                 "token_gemv_tiled_e4m3_block_mma_n1",
@@ -489,6 +492,7 @@ impl Image {
                 "token_mhc_post",
                 "token_noaux_router",
                 "token_prefetch_l2",
+                "token_quantise_e4m3_blocks",
                 "token_swiglu_limited",
             ],
             Self::MoePlan => &["moe_plan"],

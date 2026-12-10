@@ -1625,9 +1625,6 @@ impl ScaledExperts {
                 "bulk_moe_gate_up_capped_typed_mxf8_narrow",
                 Precision::MxFp8,
             ),
-            ("bulk_moe_gate_up_capped_typed_nvf4_narrow", Precision::NvFp4),
-            ("bulk_moe_down_nvf4_narrow", Precision::NvFp4),
-            ("bulk_moe_gate_up_capped_typed_mxf8_narrow", Precision::MxFp8),
             ("bulk_moe_down_mxf8_narrow", Precision::MxFp8),
         ],
     };
