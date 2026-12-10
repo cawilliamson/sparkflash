@@ -444,26 +444,35 @@ fn a_sparse_indexer_launcher_records_pool_score_and_pick() {
         .collect();
     assert_eq!(
         names,
-        vec!["token_qsa_pool", "token_qsa_scores", "token_qsa_pick"],
-        "the three bodies are recorded in launch order"
+        vec![
+            "token_qsa_pool",
+            "token_qsa_scores",
+            "token_qsa_scores_mma",
+            "token_qsa_pick",
+        ],
+        "the bodies are recorded in launch order, the typed scores' tensor-core form beside the plain one the plan chooses between"
     );
-    // The last row (position 4096, 4 rows, pool 4) sees 1025 pools. The three bodies have
-    // three different geometries: a pooled block a position at 128 threads, a (64-pool tile,
-    // row) score grid at 256 threads, and one row a block for the pick.
-    assert_eq!(launcher.symbols[0].launch.grid, (1025, 1, 1));
-    assert_eq!(launcher.symbols[0].launch.block, (128, 1, 1));
-    assert_eq!(launcher.symbols[1].launch.grid, (17, 4, 1));
-    assert_eq!(launcher.symbols[1].launch.block, (256, 1, 1));
-    assert_eq!(launcher.symbols[2].launch.grid, (4, 1, 1));
-    assert_eq!(launcher.symbols[2].launch.block, (256, 1, 1));
-    assert_ne!(
-        launcher.symbols[0].launch.grid,
-        launcher.symbols[1].launch.grid
-    );
-    assert_ne!(
-        launcher.symbols[1].launch.grid,
-        launcher.symbols[2].launch.grid
-    );
+    // The last row (position 4096, 4 rows, pool 4) sees 1025 pools. The bodies have their own
+    // geometries: a pooled block a position at 128 threads, a (64-pool tile, row) score grid at
+    // 256 threads, the typed scores' tensor-core form at a narrower block, and one row a block
+    // for the pick. Named rather than indexed, so a body the plan inserts does not move the
+    // others' expectations.
+    let body = |name: &str| {
+        launcher
+            .symbols
+            .iter()
+            .find(|symbol| symbol.symbol == name)
+            .unwrap_or_else(|| panic!("{name} is not in the launch sequence"))
+            .launch
+    };
+    assert_eq!(body("token_qsa_pool").grid, (1025, 1, 1));
+    assert_eq!(body("token_qsa_pool").block, (128, 1, 1));
+    assert_eq!(body("token_qsa_scores").grid, (17, 4, 1));
+    assert_eq!(body("token_qsa_scores").block, (256, 1, 1));
+    assert_eq!(body("token_qsa_pick").grid, (4, 1, 1));
+    assert_eq!(body("token_qsa_pick").block, (256, 1, 1));
+    assert_ne!(body("token_qsa_pool").grid, body("token_qsa_scores").grid);
+    assert_ne!(body("token_qsa_scores").grid, body("token_qsa_pick").grid);
     // The primary descriptor is the resolved symbol's own geometry, not the pool's.
     let primary = launcher
         .symbols
