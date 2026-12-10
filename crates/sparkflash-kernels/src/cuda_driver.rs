@@ -126,8 +126,9 @@ fn programmatic(kernel: &Kernel) -> bool {
 /// the block-attention residual, the drafter's stages, the softcapped epilogues and the scaled
 /// experts). `short_conv` and `block_residual` carry no underscore because the stack's plain
 /// `short_conv` and `block_residual` kernels launch programmatically too; no other kernel starts
-/// with any of the six.
-pub const PROGRAMMATIC_PREFIXES: [&str; 10] = [
+/// with any of the six. `mega_mhc_` is the hyper-connection stack's three kernels: they are the
+/// longest per-layer body on the serving path, and their successor launch now overlaps them.
+pub const PROGRAMMATIC_PREFIXES: [&str; 11] = [
     "opt_",
     "token_",
     "bulk_",
@@ -138,6 +139,7 @@ pub const PROGRAMMATIC_PREFIXES: [&str; 10] = [
     "draft_",
     "epilogue_",
     "expert_",
+    "mega_mhc_",
 ];
 
 /// The driver's CUresult names, so a report says OUT_OF_MEMORY rather than 2.

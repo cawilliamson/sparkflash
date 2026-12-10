@@ -85,6 +85,7 @@
 
 #include "m4_common_sm121.cuh"
 #include "m4_activation_quant_sm121.cuh"
+#include "opt_pdl_sm121.cuh"
 
 // The hidden dimension is swept as four 1280-element tiles, one block each: four tiles covering
 // d = 5120, which is the "4 x 5120 hidden-dim tiles" reading of 2.4.
@@ -137,6 +138,8 @@ extern "C" __global__ void mega_mhc_fused_bf16_sm121(
     GpuTraceRing *__restrict__ trace_ring,
     const uint32_t layer_id,
     const uint64_t step_seq) {
+  // PDL: let the next launch start while this grid finishes (opt_pdl_sm121.cuh).
+  OPT_PDL_ENTRY();
     const uint32_t tile = blockIdx.x;
     const uint32_t tid = threadIdx.x;
     const uint32_t base = tile * SPARK_M4_MHC_TILE_ELEMS;
@@ -404,6 +407,8 @@ extern "C" __global__ void mega_mhc_init_sm121(
     float *__restrict__ hc_stats_all,
     uint32_t *__restrict__ hc_sync_all,
     const uint32_t rows) {
+  // PDL: let the next launch start while this grid finishes (opt_pdl_sm121.cuh).
+  OPT_PDL_ENTRY();
     const uint32_t stats = rows * ((uint32_t)SPARK_M4_MHC_TILES + 1u) * SPARK_M4_MHC_STATS;
     for (uint32_t i = threadIdx.x; i < stats; i += blockDim.x) {
         hc_stats_all[i] = 0.0f;
@@ -434,6 +439,8 @@ extern "C" __global__ void mega_mhc_fused_bf16_batched_sm121(
     GpuTraceRing *__restrict__ trace_ring,
     const uint32_t layer_id,
     const uint64_t step_seq) {
+  // PDL: let the next launch start while this grid finishes (opt_pdl_sm121.cuh).
+  OPT_PDL_ENTRY();
 
     const uint32_t row = blockIdx.y;
     __nv_bfloat16 *x = x_all + (uint64_t)row * SPARK_M4_HC_MULT * SPARK_M4_HIDDEN;
