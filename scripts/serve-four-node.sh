@@ -109,6 +109,14 @@ NCCL_LIB="${SPARKFLASH_NCCL_LIB:-}"
 CONVERTED_DIR="${SPARKFLASH_CONVERTED_DIR:-}"
 CONCURRENCY="${SPARKFLASH_CONCURRENCY:-}"
 
+# Bulk collectives: four NCCL channels. The surveyed four-Spark stack measured +22.5% prefill at
+# 4K-64K prompts from four channels against NCCL's default two, and this launcher had no opinion
+# on it, so a run that never set it collected the default. Exported only when the operator has not
+# set them, so a deliberate NCCL_MIN_NCHANNELS/NCCL_MAX_NCHANNELS still wins (the forwarding loop
+# below passes whatever is exported to every rank).
+export NCCL_MIN_NCHANNELS="${NCCL_MIN_NCHANNELS:-4}"
+export NCCL_MAX_NCHANNELS="${NCCL_MAX_NCHANNELS:-4}"
+
 read -r -a NODES <<< "$NODES_RAW"
 read -r -a LOCAL_RANKS <<< "${SPARK_LOCAL_RANKS:-}"
 die() { printf 'serve-four-node: %s\n' "$*" >&2; exit 1; }
