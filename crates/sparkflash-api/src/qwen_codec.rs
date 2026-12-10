@@ -1023,15 +1023,17 @@ mod tests {
     /// A Qwen4 codec over the toy tokenizer, with the protocol's four control tokens added.
     fn qwen4_codec() -> QwenCodec {
         let mut tokenizer = tiny_tokenizer();
-        tokenizer.add_special_tokens(
-            [
-                crate::qwen4_prompt::THINK_OPEN,
-                crate::qwen4_prompt::THINK_CLOSE,
-                crate::tool_block::CALL_OPEN,
-                crate::tool_block::CALL_CLOSE,
-            ]
-            .map(|spelling| tokenizers::AddedToken::from(spelling, true)),
-        );
+        tokenizer
+            .add_special_tokens(
+                [
+                    crate::qwen4_prompt::THINK_OPEN,
+                    crate::qwen4_prompt::THINK_CLOSE,
+                    crate::tool_block::CALL_OPEN,
+                    crate::tool_block::CALL_CLOSE,
+                ]
+                .map(|spelling| tokenizers::AddedToken::from(spelling, true)),
+            )
+            .expect("the toy tokenizer takes the protocol's control tokens");
         QwenCodec::qwen4_with_architecture(tokenizer, &architecture())
             .expect("the toy tokenizer carries the protocol's control tokens")
     }
