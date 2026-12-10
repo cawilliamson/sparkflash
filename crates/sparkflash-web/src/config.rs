@@ -180,24 +180,24 @@ pub struct ModelProfile {
 }
 
 /// The deployment fields for the weights selector: the row its arm's registration states
-/// ([sparkflash_model::Arm::deployment]), or a panic naming the unregistered family.
-fn deployment_for(weights: &str) -> sparkflash_model::Deployment {
-    sparkflash_model::arm_for_weights(weights)
-        .and_then(|arm| arm.deployment())
-        .unwrap_or_else(|| panic!("no web deployment profile for the registry weights {weights}"))
+/// ([sparkflash_model::Arm::deployment]).
+fn deployment_for(weights: &str) -> Option<sparkflash_model::Deployment> {
+    sparkflash_model::arm_for_weights(weights).and_then(|arm| arm.deployment())
 }
 
 /// Every model family the web control plane can configure.
 ///
 /// The identity fields (model_type, label, id, weights, context) are the model registry's and the
 /// deployment fields are its arm's registration, so a new registry model is configurable here
-/// once its `sparkflash_model::ARMS` entry states a deployment row.
+/// once its `sparkflash_model::ARMS` entry states a deployment row. A model whose arm states
+/// none is served by hand and has no console row: it is left out rather than refused, so a
+/// registry entry that arrives before its launcher rows cannot break every other family.
 pub static MODEL_PROFILES: LazyLock<Vec<ModelProfile>> = LazyLock::new(|| {
     sparkflash_model::MODELS
         .iter()
-        .map(|model| {
-            let deployment = deployment_for(&model.weights_id);
-            ModelProfile {
+        .filter_map(|model| {
+            let deployment = deployment_for(&model.weights_id)?;
+            Some(ModelProfile {
                 model_type: &model.model_type,
                 label: &model.label,
                 search: deployment.search,
@@ -212,7 +212,7 @@ pub static MODEL_PROFILES: LazyLock<Vec<ModelProfile>> = LazyLock::new(|| {
                 lane_group: deployment.lane_group,
                 base: sparkflash_model::arm_for_weights(&model.weights_id)
                     .is_some_and(|arm| arm.source().route == sparkflash_model::Route::Base),
-            }
+            })
         })
         .collect()
 });
@@ -1914,10 +1914,24 @@ mod tests {
 
     #[test]
     fn model_profiles_take_their_identity_from_the_model_registry() {
-        assert_eq!(MODEL_PROFILES.len(), sparkflash_model::MODELS.len());
+        // A registry model whose arm states no deployment row has no console row: it is served by
+        // hand and cannot be launched from the browser, so the profiles are a subset of the
+        // registry rather than all of it.
+        assert!(MODEL_PROFILES.len() <= sparkflash_model::MODELS.len());
         assert_eq!(SUPPORTED_WEIGHTS, sparkflash_model::WEIGHT_IDS);
         for model in sparkflash_model::MODELS.iter() {
-            let profile = profile_for_weights(&model.weights_id).unwrap_or_else(|| {
+            let launchable = sparkflash_model::arm_for_weights(&model.weights_id)
+                .is_some_and(|arm| arm.deployment().is_some());
+            let profile = profile_for_weights(&model.weights_id);
+            if !launchable {
+                assert!(
+                    profile.is_none(),
+                    "the registry weights {} has no deployment row, so it has no web profile",
+                    model.weights_id
+                );
+                continue;
+            }
+            let profile = profile.unwrap_or_else(|| {
                 panic!(
                     "the registry weights {} has no web profile",
                     model.weights_id
