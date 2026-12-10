@@ -21,7 +21,11 @@
 //!
 //! * up to [GEMV_GROUP_ROWS] rows, the tiled row GEMV (`token_gemv_tiled_e4m3_block`, which
 //!   quantises a row as it reads it, and `token_gemv_tiled_bf16_parts`): the decode path, whose
-//!   bits a verified row is defined by, a group of [GEMV_MAX_BATCH] rows a z-block;
+//!   bits a verified row is defined by, a group of [GEMV_MAX_BATCH] rows a z-block. A BF16
+//!   matrix's takes the tensor cores (`token_gemv_tiled_bf16_mma_n{1,2,4}`, [MMA_GROUP_ROWS]
+//!   rows a z-block, each weight read once for the group) unless `decode.tensor_cores = false`,
+//!   and so does an E4M3 matrix's whose input the release does not quantise
+//!   (`token_gemv_tiled_e4m3_block_mma_n{1,2,4}`, the codes staged as the BF16 of their values);
 //! * more rows, the bulk tiles: the rows quantised once (`block_quantise_rows`) into an E4M3 x
 //!   E4M3 MMA that folds each block's sum by its two scales (`block_prefill_q8_mma`), and a BF16
 //!   weight on the wide tile ([WideTile]) or the skinny kernels, else the row GEMV.
@@ -33,6 +37,9 @@
 //!
 //! A `held` projection rounds its outputs to BF16 in place afterwards: the producer's module
 //! returns them in BF16, and a reader that does not round on its own read takes them so.
+//!
+//! [TiledProjection::quantise_weight] makes the block-scaled E4M3 form of a BF16 matrix on the
+//! device, for a reader that may trade its weights' precision for half their bytes (a drafter).
 //!
 //! These are GLM-5.3-Flash's bodies, moved here from its arm with their arguments unchanged.
 
@@ -418,7 +425,8 @@ impl TiledProjection {
     /// `output[rows][matrix.rows] = input[rows][matrix.columns] x matrixᵀ`, both f32, through
     /// `scratch`: the row GEMV up to [GEMV_MAX_BATCH] rows, the bulk tiles past that (the row
     /// GEMV's bits when `exact`), then rounded to BF16 in place when `held`: by the bulk kernel
-    /// on its store, or by the rounding pass after a row GEMV (the same bits).
+    /// or the tensor-core row GEMV on its store, or by the rounding pass after the other row
+    /// GEMVs (the same bits).
     ///
     /// # Errors
     /// An input that is not 16-byte aligned, a bulk input the scratch cannot quantise, or the
@@ -640,8 +648,8 @@ impl TiledProjection {
         crate::roles::round_bf16(cx, self.hold, values, count)
     }
 
-    /// [Self::gemv] over one part's `rows` rows, its outputs then rounded by the pass when
-    /// `held`: the part a bulk route leaves on the row GEMV.
+    /// [Self::gemv] over one part's `rows` rows, its outputs rounded when `held`: on the
+    /// tensor-core kernel's store, or by the pass after the other row GEMVs (the same bits).
     fn gemv_held<L: Launcher + ?Sized>(
         &self,
         cx: &L,
@@ -1062,6 +1070,16 @@ impl TiledProjection {
             let rounded = self.gemv_launch(cx, scratch, matrix, (input, output), rows, held)?;
             if held && !rounded {
                 self.hold(cx, output, rows * matrix.rows)?;
+            }
+            return Ok(());
+        }
+        // Past a launch's rows the tensor-core row GEMV keeps its own bits: each part on its own
+        // (its outputs are a run of `rows` of them), in launches of GEMV_GROUP_ROWS rows.
+        if self.mma_kernel(matrix, rows).is_some() {
+            for (first, end) in matrix.spans() {
+                let part = matrix.part(first, end);
+                let out = output.offset(rows * first * 4);
+                self.gemv_held(cx, scratch, &part, (input, out), rows, held)?;
             }
             return Ok(());
         }
