@@ -2584,8 +2584,10 @@ impl StatedRows {
                     total: f32s(chunk * heads)?,
                     mixed: f32s(chunk * heads * latent)?,
                     heads: f32s(whole * heads * value)?,
-                    // Split-KV: two key ranges a row, each `2 heads + heads x latent` f32.
-                    part: f32s(chunk * 2 * (2 * heads + heads * latent))?,
+                    // Split-KV: `SPLITS` key ranges a row (roles.rs's constant), each
+                    // `2 heads + heads x latent` f32. Sized by `whole`, like `absorbed`, because
+                    // the split pass indexes it by the prompt's absolute row.
+                    part: f32s(whole * 2 * (2 * heads + heads * latent))?,
                 })
             }
             None => None,
