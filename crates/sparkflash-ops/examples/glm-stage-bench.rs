@@ -163,6 +163,7 @@ fn main() -> Result<(), String> {
         total,
         mixed,
         heads,
+        part: heads, // the bench does not split; any valid pointer serves
     };
     let dummy = ();
     let w_four = AbsorbedWeights {

@@ -943,6 +943,8 @@ pub const CATALOGUE: &[PartKernel] = &[
             pre("sparse_mla_heads_fp8b128_mma", &[Precision::Fp8E4M3]),
             // The chunk indexer's scores over f32 queries and pooled keys.
             pre("sparse_mla_index_scores", &[Precision::F32]),
+            // The split-KV combine of the attend pass's partials (F32 partials, F32 output).
+            pre("sparse_mla_attend_combine", &[Precision::F32]),
         ],
         false,
     ),

@@ -429,6 +429,7 @@ impl Image {
                 "sparse_mla_index_scores",
                 "sparse_mla_attend",
                 "sparse_mla_attend_bf16a",
+                "sparse_mla_attend_combine",
             ],
             Self::BlockRoutedExperts => &[
                 "block_experts_fp8b128_mma",

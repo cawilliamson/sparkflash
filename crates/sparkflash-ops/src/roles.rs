@@ -5789,6 +5789,7 @@ const BULK_MLA_LATENT: usize = 512;
 struct BulkAbsorbed {
     attend: Bound,
     heads_bf16: Bound,
+    combine: Bound,
 }
 
 /// An absorbed MLA body: the rank's geometry and its eight kernels, plus the bulk prefill
@@ -5855,6 +5856,9 @@ pub struct AbsorbedRows {
     pub mixed: Deviceptr,
     /// The head outputs, `heads x value` a row.
     pub heads: Deviceptr,
+    /// The split-KV attend pass's partials, `splits x (2 heads + heads x latent)` a row
+    /// (`sparse_mla_attend_combine` merges them). Unused when the pass does not split.
+    pub part: Deviceptr,
 }
 
 impl AbsorbedMla {
@@ -5910,12 +5914,13 @@ impl AbsorbedMla {
 
     /// The bulk prefill attention kernels from [Image::SparseMla].
     #[must_use]
-    pub const fn bulk_table() -> KernelTable<2> {
+    pub const fn bulk_table() -> KernelTable<3> {
         KernelTable {
             image: Image::SparseMla,
             symbols: [
                 ("sparse_mla_attend", Precision::Bf16),
                 ("sparse_mla_heads_bf16_mma", Precision::Bf16),
+                ("sparse_mla_attend_combine", Precision::F32),
             ],
         }
     }
@@ -5935,7 +5940,11 @@ impl AbsorbedMla {
             Self::bulk_table()
                 .load(cuda)
                 .ok()
-                .map(|[attend, heads_bf16]| BulkAbsorbed { attend, heads_bf16 })
+                .map(|[attend, heads_bf16, combine]| BulkAbsorbed {
+                    attend,
+                    heads_bf16,
+                    combine,
+                })
         } else {
             None
         };
@@ -6148,12 +6157,16 @@ impl AbsorbedMla {
                 let [cache, scales, ..] = *segment.regions else {
                     return Err(absorbed_regions(segment.regions.len()));
                 };
+                // Split-KV: the segment's selection is cut across grid.y and the partials are
+                // merged by the combine. Every key is still scored by the lane that scored it
+                // unsplit, so a split's partials are the unsplit pass's, cut short.
+                const SPLITS: u32 = 2;
                 cx.launch(
                     bulk.attend,
                     (
                         (
                             segment.rows as u32,
-                            1,
+                            SPLITS,
                             heads.div_ceil(BULK_MLA_HEADS) as u32,
                         ),
                         (BLOCK, 1, 1),
@@ -6168,6 +6181,27 @@ impl AbsorbedMla {
                         MAX_SELECTED_TOKENS as u64,
                         score_div,
                         heads as u64,
+                        u64::from(SPLITS),
+                        rows.part.0,
+                    ],
+                )?;
+                cx.launch(
+                    bulk.combine,
+                    (
+                        (
+                            segment.rows as u32,
+                            1,
+                            heads.div_ceil(BULK_MLA_HEADS) as u32,
+                        ),
+                        (BLOCK, 1, 1),
+                    ),
+                    &[
+                        rows.absorbed.0,
+                        rows.part.0,
+                        segment.first as u64,
+                        u64::from(SPLITS),
+                        heads as u64,
+                        latent as u64,
                     ],
                 )?;
             }

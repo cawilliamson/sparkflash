@@ -2584,6 +2584,8 @@ impl StatedRows {
                     total: f32s(chunk * heads)?,
                     mixed: f32s(chunk * heads * latent)?,
                     heads: f32s(whole * heads * value)?,
+                    // Split-KV: two key ranges a row, each `2 heads + heads x latent` f32.
+                    part: f32s(chunk * 2 * (2 * heads + heads * latent))?,
                 })
             }
             None => None,

@@ -105,7 +105,8 @@ template <bool LOW>
 __device__ __forceinline__ void sparse_mla_attend_body(
     float *q_abs, const uint8_t *__restrict__ codes, const float *__restrict__ scales,
     const int *__restrict__ selected, const int *__restrict__ selected_count, uint32_t base,
-    uint32_t select_stride, float score_div, uint32_t heads) {
+    uint32_t select_stride, float score_div, uint32_t heads, uint32_t split, uint32_t splits,
+    float *__restrict__ part) {
     __shared__ __align__(128) uint8_t s_k[GMA_TILE * GMA_LATENT * 2u];
     __shared__ __align__(8) float s_s[GMA_BLOCKS][GMA_HEADS][GMA_TILE];
     __shared__ __align__(8) float s_p[GMA_HEADS * GMA_P_LD];
@@ -132,7 +133,14 @@ __device__ __forceinline__ void sparse_mla_attend_body(
         return;
     }
     const uint32_t nsel = (uint32_t)count;
-    const uint32_t tiles = (nsel + GMA_TILE - 1u) / GMA_TILE;
+    // Split-KV: a segment's selection is cut into `splits` contiguous key ranges, one grid.y
+    // step each, and the partial (m, l, acc) of every range is combined afterwards
+    // (sparse_mla_attend_combine). Every key is still scored by the one lane that scored it
+    // unsplit, so a split's partials are the unsplit pass's, cut short.
+    const uint32_t lo = (uint32_t)((uint64_t)nsel * split / splits);
+    const uint32_t hi = (uint32_t)((uint64_t)nsel * (split + 1u) / splits);
+    const uint32_t span = hi - lo;
+    const uint32_t tiles = (span + GMA_TILE - 1u) / GMA_TILE;
 
     // S = Q K^T: warp w scores keys 16 (w % 2) .. + 15 over the latent's block w / 2.
     const uint32_t kq = warp & 1u, kd = warp >> 1;
@@ -181,10 +189,10 @@ __device__ __forceinline__ void sparse_mla_attend_body(
     auto fetch = [&](uint32_t tile) {
 #pragma unroll
         for (uint32_t i = 0; i < 4u; ++i) {
-            const uint32_t slot = tile * GMA_TILE + warp + 8u * i;
+            const uint32_t slot = lo + tile * GMA_TILE + warp + 8u * i;
             raw[i] = make_uint4(0u, 0u, 0u, 0u);
             raw_scale[i] = 0.0f;
-            if (slot < nsel) {
+            if (slot < hi) {
                 const uint64_t at = (uint64_t)(uint32_t)__ldg(sel + slot);
                 raw[i] = __ldg(reinterpret_cast<const uint4 *>(codes + at * GMA_LATENT) + lane);
                 if (lane < GMA_BLOCKS) raw_scale[i] = __ldg(scales + at * GMA_BLOCKS + lane);
@@ -204,7 +212,7 @@ __device__ __forceinline__ void sparse_mla_attend_body(
                 make_uint4(ob_e4m3x2(r.z, 1.0f), ob_e4m3x2(r.z >> 16, 1.0f),
                            ob_e4m3x2(r.w, 1.0f), ob_e4m3x2(r.w >> 16, 1.0f));
             if (lane < GMA_BLOCKS) s_scale[key][lane] = raw_scale[i];
-            if (lane == 0u) s_valid[key] = tile * GMA_TILE + key < nsel;
+            if (lane == 0u) s_valid[key] = lo + tile * GMA_TILE + key < hi;
         }
         __syncthreads();
         if (tile + 1u < tiles) fetch(tile + 1u);
@@ -314,6 +322,34 @@ __device__ __forceinline__ void sparse_mla_attend_body(
         __syncthreads();
     }
 
+    // A split hands its unnormalised partials to the combine; the unsplit pass normalises and
+    // writes the row's own query, exactly as it always did.
+    if (splits > 1u) {
+        const uint64_t at = ((uint64_t)row * splits + split);
+        float *slot = part + at * (2u * heads + (uint64_t)heads * GMA_LATENT);
+        float *sm = slot;
+        float *sl = slot + heads;
+        float *sacc = slot + 2u * heads;
+        if (tid < heads) {
+            sm[tid] = s_m[tid];
+            sl[tid] = s_l[tid];
+        }
+#pragma unroll
+        for (uint32_t nt = 0; nt < 8u; ++nt) {
+            const uint32_t d = warp * 64u + nt * 8u + 2u * q;
+            if (g < local_heads) {
+                *reinterpret_cast<float2 *>(sacc + (uint64_t)(head_base + g) * GMA_LATENT + d) =
+                    make_float2(acc[nt][0], acc[nt][1]);
+            }
+            if (g + 8u < local_heads) {
+                *reinterpret_cast<float2 *>(
+                    sacc + (uint64_t)(head_base + g + 8u) * GMA_LATENT + d) =
+                    make_float2(acc[nt][2], acc[nt][3]);
+            }
+        }
+        return;
+    }
+
     const float inv_lo = 1.0f / (s_l[g] > 0.0f ? s_l[g] : 1.0f);
     const float inv_hi = 1.0f / (s_l[g + 8u] > 0.0f ? s_l[g + 8u] : 1.0f);
 #pragma unroll
@@ -330,13 +366,16 @@ __device__ __forceinline__ void sparse_mla_attend_body(
     }
 }
 
-// Grid (rows of the run), 256 threads; see sparse_mla_attend_body.
+// Grid (rows of the run, splits), 256 threads; see sparse_mla_attend_body. With `splits` > 1 a
+// segment's selection is cut across grid.y and the partials go to `part` for
+// sparse_mla_attend_combine; a caller that passes 1 gets the unsplit pass exactly as before.
 extern "C" __global__ __launch_bounds__(256) void sparse_mla_attend(
     float *q_abs, const uint8_t *__restrict__ codes, const float *__restrict__ scales,
     const int *__restrict__ selected, const int *__restrict__ selected_count, uint32_t base,
-    uint32_t select_stride, float score_div, uint32_t heads) {
+    uint32_t select_stride, float score_div, uint32_t heads, uint32_t splits,
+    float *__restrict__ part) {
     sparse_mla_attend_body<true>(q_abs, codes, scales, selected, selected_count, base,
-                              select_stride, score_div, heads);
+                              select_stride, score_div, heads, blockIdx.y, splits, part);
 }
 
 // The same over the bf16 head of the query and the probabilities alone
@@ -344,9 +383,54 @@ extern "C" __global__ __launch_bounds__(256) void sparse_mla_attend(
 extern "C" __global__ __launch_bounds__(256) void sparse_mla_attend_bf16a(
     float *q_abs, const uint8_t *__restrict__ codes, const float *__restrict__ scales,
     const int *__restrict__ selected, const int *__restrict__ selected_count, uint32_t base,
-    uint32_t select_stride, float score_div, uint32_t heads) {
+    uint32_t select_stride, float score_div, uint32_t heads, uint32_t splits,
+    float *__restrict__ part) {
     sparse_mla_attend_body<false>(q_abs, codes, scales, selected, selected_count, base,
-                               select_stride, score_div, heads);
+                               select_stride, score_div, heads, blockIdx.y, splits, part);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The split-KV combine: a row's `splits` partials, merged in the online-softmax order a single
+// pass would have produced, then normalised into the row's own query.
+//
+// A split's partial is [m (heads)][l (heads)][acc (heads * latent)] f32, the acc in latent order.
+// The merge takes the running max over the splits, scales every partial by exp(m_i - m), sums the
+// denominators and the numerators, and divides once. Grid (rows, 1, head tiles), 256 threads.
+extern "C" __global__ __launch_bounds__(256) void sparse_mla_attend_combine(
+    float *q_abs, const float *__restrict__ part, uint32_t base, uint32_t splits, uint32_t heads,
+    uint32_t latent) {
+    const uint32_t row = base + blockIdx.x;
+    const uint32_t head_base = blockIdx.z * GMA_HEADS;
+    const uint32_t local_heads = heads > head_base ? min(GMA_HEADS, heads - head_base) : 0u;
+    const uint64_t stride = 2u * heads + (uint64_t)heads * latent;
+    const float *first = part + ((uint64_t)row * splits) * stride;
+    // One thread a head owns the max and the denominator; the latent columns are spread over the
+    // block, so a thread's columns are its lane's stride across the 512-wide latent.
+    const uint32_t tid = threadIdx.x;
+    __shared__ float s_m[GMA_HEADS], s_inv[GMA_HEADS];
+    if (tid < local_heads) {
+        const uint32_t h = head_base + tid;
+        float m = -3.402823466e38f;
+        for (uint32_t s = 0; s < splits; ++s) m = fmaxf(m, first[s * stride + h]);
+        float l = 0.0f;
+        for (uint32_t s = 0; s < splits; ++s) {
+            l += first[s * stride + heads + h] * __expf(first[s * stride + h] - m);
+        }
+        s_m[tid] = m;
+        s_inv[tid] = l > 0.0f ? 1.0f / l : 0.0f;
+    }
+    __syncthreads();
+    // The numerator: every split's acc scaled by exp(m_i - m), summed, then divided by l.
+    for (uint32_t c = tid; c < local_heads * GMA_LATENT; c += blockDim.x) {
+        const uint32_t h = c / GMA_LATENT, d = c % GMA_LATENT;
+        float sum = 0.0f;
+        for (uint32_t s = 0; s < splits; ++s) {
+            const float *slot = first + s * stride;
+            sum += slot[2u * heads + (uint64_t)h * GMA_LATENT + d] *
+                   __expf(slot[h] - s_m[h]);
+        }
+        q_abs[((uint64_t)row * heads + head_base + h) * GMA_LATENT + d] = sum * s_inv[h];
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
